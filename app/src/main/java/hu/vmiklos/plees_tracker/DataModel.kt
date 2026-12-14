@@ -6,6 +6,8 @@
 
 package hu.vmiklos.plees_tracker
 
+import android.app.AlarmManager
+import android.app.PendingIntent
 import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
@@ -894,6 +896,37 @@ object DataModel {
 
     fun getWakeupMinute(preferences: SharedPreferences): Int {
         return getPreferencesToken(preferences, "wakeup", 1, 0)
+    }
+
+    fun updateReminders(
+        context: Context,
+        preferences: SharedPreferences,
+        enabled: Boolean = preferences.getBoolean("daily_reminder", false)
+    ) {
+        val app = context.applicationContext
+        val alarmManager = app.getSystemService(AlarmManager::class.java)
+        val active = enabled && preferences.contains("bedtime") && preferences.contains("wakeup")
+        val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        for ((code, type, def) in listOf(Triple(100, "bedtime", 22), Triple(101, "wakeup", 7))) {
+            val intent = Intent(app, ReminderReceiver::class.java).putExtra("reminder_type", type)
+            val pending = PendingIntent.getBroadcast(app, code, intent, flags)
+            if (active) {
+                val cal = Calendar.getInstance().apply {
+                    set(Calendar.HOUR_OF_DAY, getPreferencesToken(preferences, type, 0, def))
+                    set(Calendar.MINUTE, getPreferencesToken(preferences, type, 1, 0))
+                    set(Calendar.SECOND, 0)
+                    set(Calendar.MILLISECOND, 0)
+                    if (timeInMillis <= System.currentTimeMillis()) {
+                        add(Calendar.DAY_OF_MONTH, 1)
+                    }
+                }
+                alarmManager.setRepeating(
+                    AlarmManager.RTC_WAKEUP, cal.timeInMillis, AlarmManager.INTERVAL_DAY, pending
+                )
+            } else {
+                alarmManager.cancel(pending)
+            }
+        }
     }
 
     fun handleWindowInsets(activity: AppCompatActivity) {

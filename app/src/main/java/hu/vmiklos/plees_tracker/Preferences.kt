@@ -69,6 +69,22 @@ class Preferences : PreferenceFragmentCompat() {
                 it.summary = padMinute(value)
             }
         }
+        findPreference<SwitchPreference>("daily_reminder")?.apply {
+            val prefs = DataModel.preferences
+            if (isChecked && (!prefs.contains("bedtime") || !prefs.contains("wakeup"))) {
+                isChecked = false
+            }
+            setOnPreferenceChangeListener { _, newValue ->
+                val enabled = newValue == true
+                DataModel.updateReminders(requireContext(), prefs, enabled)
+                if (!enabled) {
+                    true
+                } else {
+                    (activity as? PreferencesActivity)?.showBedtimeDialog()
+                    prefs.contains("bedtime") && prefs.contains("wakeup")
+                }
+            }
+        }
     }
 
     override fun onResume() {

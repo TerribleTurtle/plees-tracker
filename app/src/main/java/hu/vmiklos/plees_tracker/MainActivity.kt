@@ -7,9 +7,7 @@
 package hu.vmiklos.plees_tracker
 
 import android.Manifest
-import android.app.AlarmManager
 import android.app.NotificationManager
-import android.app.PendingIntent
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
@@ -276,16 +274,7 @@ class MainActivity : AppCompatActivity(), View.OnClickListener {
         handleIntent(intent)
 
         // Schedule bedtime and wakeup reminders if already set in preferences.
-        val dailyReminder = preferences.getBoolean("daily_reminder", false)
-        if (dailyReminder && preferences.contains("bedtime") && preferences.contains("wakeup")) {
-            val bedHour = DataModel.getBedtimeHour(preferences)
-            val bedMinute = DataModel.getBedtimeMinute(preferences)
-            val wakeHour = DataModel.getWakeupHour(preferences)
-            val wakeMinute = DataModel.getWakeupMinute(preferences)
-            scheduleReminders(bedHour, bedMinute, wakeHour, wakeMinute)
-        } else {
-            cancelReminders()
-        }
+        DataModel.updateReminders(this, preferences)
 
         updateView()
     }
@@ -564,92 +553,6 @@ class MainActivity : AppCompatActivity(), View.OnClickListener {
     private fun open(link: Uri) {
         val intent = Intent(Intent.ACTION_VIEW, link)
         startActivity(intent)
-    }
-
-    // Schedule two daily repeating alarms (one for bedtime and one for wakeup)
-    private fun scheduleReminders(bedHour: Int, bedMinute: Int, wakeHour: Int, wakeMinute: Int) {
-        val alarmManager = getSystemService(ALARM_SERVICE) as AlarmManager
-
-        // Schedule bedtime alarm
-        val bedTimeCalendar = Calendar.getInstance().apply {
-            set(Calendar.HOUR_OF_DAY, bedHour)
-            set(Calendar.MINUTE, bedMinute)
-            set(Calendar.SECOND, 0)
-            set(Calendar.MILLISECOND, 0)
-            if (timeInMillis <= System.currentTimeMillis()) {
-                add(Calendar.DAY_OF_MONTH, 1)
-            }
-        }
-        val bedIntent = Intent(this, ReminderReceiver::class.java).apply {
-            putExtra("reminder_type", "bedtime")
-        }
-        val bedPendingIntent = PendingIntent.getBroadcast(
-            this,
-            100,
-            bedIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        alarmManager.setRepeating(
-            AlarmManager.RTC_WAKEUP,
-            bedTimeCalendar.timeInMillis,
-            AlarmManager.INTERVAL_DAY,
-            bedPendingIntent
-        )
-
-        // Schedule wakeup alarm
-        val wakeTimeCalendar = Calendar.getInstance().apply {
-            set(Calendar.HOUR_OF_DAY, wakeHour)
-            set(Calendar.MINUTE, wakeMinute)
-            set(Calendar.SECOND, 0)
-            set(Calendar.MILLISECOND, 0)
-            if (timeInMillis <= System.currentTimeMillis()) {
-                add(Calendar.DAY_OF_MONTH, 1)
-            }
-        }
-        val wakeIntent = Intent(this, ReminderReceiver::class.java).apply {
-            putExtra("reminder_type", "wakeup")
-        }
-        val wakePendingIntent = PendingIntent.getBroadcast(
-            this,
-            101,
-            wakeIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        alarmManager.setRepeating(
-            AlarmManager.RTC_WAKEUP,
-            wakeTimeCalendar.timeInMillis,
-            AlarmManager.INTERVAL_DAY,
-            wakePendingIntent
-        )
-    }
-
-    private fun cancelReminders() {
-        val alarmManager = getSystemService(ALARM_SERVICE) as AlarmManager
-        val bedIntent = Intent(this, ReminderReceiver::class.java).apply {
-            putExtra("reminder_type", "bedtime")
-        }
-        val bedPendingIntent = PendingIntent.getBroadcast(
-            this,
-            100,
-            bedIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        alarmManager.cancel(
-            bedPendingIntent
-        )
-
-        val wakeIntent = Intent(this, ReminderReceiver::class.java).apply {
-            putExtra("reminder_type", "wakeup")
-        }
-        val wakePendingIntent = PendingIntent.getBroadcast(
-            this,
-            101,
-            wakeIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        alarmManager.cancel(
-            wakePendingIntent
-        )
     }
 
     companion object {

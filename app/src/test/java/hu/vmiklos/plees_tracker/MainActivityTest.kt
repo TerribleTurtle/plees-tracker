@@ -6,24 +6,32 @@
 
 package hu.vmiklos.plees_tracker
 
+import android.app.AlarmManager
 import android.app.NotificationManager
 import android.app.NotificationManager.INTERRUPTION_FILTER_ALARMS
 import android.app.NotificationManager.INTERRUPTION_FILTER_ALL
 import android.app.NotificationManager.INTERRUPTION_FILTER_PRIORITY
+import android.app.TimePickerDialog
 import android.content.Context
+import android.content.DialogInterface
 import android.content.SharedPreferences
 import android.os.Looper
 import android.view.View
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.preference.Preference
+import androidx.preference.PreferenceGroup
 import androidx.preference.PreferenceManager
+import androidx.preference.SwitchPreference
 import androidx.recyclerview.widget.RecyclerView
 import androidx.room.Room
 import java.util.Calendar
 import java.util.concurrent.Executor
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -32,6 +40,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowDialog
+import org.robolectric.shadows.ShadowToast
 
 /**
  * Tests for MainActivity, run on the JVM with Robolectric.
@@ -49,6 +59,8 @@ class MainActivityTest {
         preferences = PreferenceManager.getDefaultSharedPreferences(context)
         notificationManager = context.getSystemService(NotificationManager::class.java)
         DataModel.init(context, preferences)
+        DataModel.preferences = preferences
+        DataModel.preferencesActivity = null
         DataModel.database.close()
         // Run Room queries on the calling thread, so the activity's viewModelScope coroutines
         // can be driven deterministically by idling the main looper.
@@ -189,6 +201,142 @@ class MainActivityTest {
             ?: throw AssertionError("no view holder")
         val indicator = viewHolder.itemView.findViewById<View>(R.id.sleep_item_has_comment)
         assertNotEquals(View.GONE, indicator.visibility)
+    }
+
+    private fun preferencesFragment(activity: PreferencesActivity): Preferences {
+        return activity.supportFragmentManager.findFragmentById(R.id.root) as Preferences
+    }
+
+    private fun toggleDailyReminder(activity: PreferencesActivity) {
+        val list = preferencesFragment(activity).listView
+        val adapter = list.adapter as PreferenceGroup.PreferencePositionCallback
+        val pos = adapter.getPreferenceAdapterPosition("daily_reminder")
+        list.scrollToPosition(pos)
+        idle()
+        val holder = list.findViewHolderForAdapterPosition(pos)
+            ?: throw AssertionError("no daily_reminder view holder")
+        holder.itemView.performClick()
+        idle()
+    }
+
+    private fun clickTimePicker(button: Int, hour: Int? = null, minute: Int = 0) {
+        val dialog = ShadowDialog.getLatestDialog() as TimePickerDialog
+        if (hour != null) {
+            dialog.updateTime(hour, minute)
+        }
+        dialog.getButton(button).performClick()
+        idle()
+    }
+
+    @Suppress("DEPRECATION") // ScheduledAlarm.operation has no getter in Robolectric 4.17.
+    private fun assertReminders(bed: Pair<Int, Int>? = null, wake: Pair<Int, Int>? = null) {
+        val alarms = shadowOf(context.getSystemService(AlarmManager::class.java)).scheduledAlarms
+        if (bed == null || wake == null) {
+            assertEquals(0, alarms.size)
+            return
+        }
+        assertEquals(2, alarms.size)
+        for ((code, type, hm) in listOf(Triple(100, "bedtime", bed), Triple(101, "wakeup", wake))) {
+            val alarm = alarms.single { shadowOf(it.operation).requestCode == code }
+            val op = shadowOf(alarm.operation)
+            assertEquals(type, op.savedIntent.getStringExtra("reminder_type"))
+            assertEquals(AlarmManager.INTERVAL_DAY, alarm.intervalMs)
+            val cal = Calendar.getInstance().apply { timeInMillis = alarm.triggerAtMs }
+            assertEquals(hm, cal.get(Calendar.HOUR_OF_DAY) to cal.get(Calendar.MINUTE))
+        }
+    }
+
+    @Test
+    fun testDailyReminderFreshCancelAndConfirm() {
+        // Given stale daily_reminder without saved times on PreferencesActivity create:
+        preferences.edit().putBoolean("daily_reminder", true).commit()
+        val prefs = Robolectric.buildActivity(PreferencesActivity::class.java).setup()
+        assertFalse(preferences.getBoolean("daily_reminder", true))
+
+        // When enabling and cancelling bedtime, then confirming bedtime and cancelling wakeup:
+        toggleDailyReminder(prefs.get())
+        clickTimePicker(DialogInterface.BUTTON_NEGATIVE)
+        toggleDailyReminder(prefs.get())
+        clickTimePicker(DialogInterface.BUTTON_POSITIVE, 23, 5)
+        clickTimePicker(DialogInterface.BUTTON_NEGATIVE)
+
+        // Then both times and daily_reminder stay unset with no scheduled alarms:
+        assertFalse(preferences.contains("bedtime") || preferences.contains("wakeup"))
+        assertFalse(preferences.getBoolean("daily_reminder", true))
+        assertReminders()
+
+        // When enabling and confirming both bedtime and wakeup:
+        toggleDailyReminder(prefs.get())
+        clickTimePicker(DialogInterface.BUTTON_POSITIVE, 23, 5)
+        clickTimePicker(DialogInterface.BUTTON_POSITIVE, 7, 5)
+
+        // Then reminders are scheduled and Settings summaries update:
+        assertTrue(preferences.getBoolean("daily_reminder", false))
+        assertReminders(23 to 5, 7 to 5)
+        val frag = preferencesFragment(prefs.get())
+        assertEquals("23:05", frag.findPreference<Preference>("bedtime")?.summary)
+        assertEquals("7:05", frag.findPreference<Preference>("wakeup")?.summary)
+        assertEquals(context.getString(R.string.bedtime_toast), ShadowToast.getTextOfLatestToast())
+    }
+
+    @Test
+    fun testDailyReminderExistingTimesAndMainDestroy() {
+        // Given scheduled reminders from MainActivity, followed by MainActivity destroy:
+        preferences.edit()
+            .putBoolean("daily_reminder", true)
+            .putString("bedtime", "23:5")
+            .putString("wakeup", "7:5")
+            .commit()
+        val main = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val prefs = Robolectric.buildActivity(PreferencesActivity::class.java).setup()
+        assertReminders(23 to 5, 7 to 5)
+        main.destroy()
+
+        // When disabling daily_reminder after MainActivity is destroyed:
+        toggleDailyReminder(prefs.get())
+
+        // Then alarms are cancelled immediately:
+        assertReminders()
+
+        // When re-enabling with saved times, cancelling wakeup, and then updating to new times:
+        toggleDailyReminder(prefs.get())
+        assertReminders(23 to 5, 7 to 5)
+        clickTimePicker(DialogInterface.BUTTON_POSITIVE, 22, 15)
+        clickTimePicker(DialogInterface.BUTTON_NEGATIVE)
+        assertTrue(preferences.getBoolean("daily_reminder", false))
+        assertReminders(23 to 5, 7 to 5)
+        toggleDailyReminder(prefs.get())
+        toggleDailyReminder(prefs.get())
+        clickTimePicker(DialogInterface.BUTTON_POSITIVE, 22, 15)
+        clickTimePicker(DialogInterface.BUTTON_POSITIVE, 6, 45)
+
+        // Then alarms and summaries update to the new times:
+        assertReminders(22 to 15, 6 to 45)
+        val frag = preferencesFragment(prefs.get())
+        assertEquals("22:15", frag.findPreference<Preference>("bedtime")?.summary)
+        assertEquals("6:45", frag.findPreference<Preference>("wakeup")?.summary)
+    }
+
+    @Test
+    fun testDailyReminderRotationMidPicker() {
+        // Given the wakeup picker open on fresh preferences:
+        val prefs = Robolectric.buildActivity(PreferencesActivity::class.java).setup()
+        toggleDailyReminder(prefs.get())
+        clickTimePicker(DialogInterface.BUTTON_POSITIVE, 23, 5)
+        val wakeupDialog = ShadowDialog.getLatestDialog() as TimePickerDialog
+        assertTrue(wakeupDialog.isShowing)
+
+        // When PreferencesActivity rotates mid-picker:
+        prefs.recreate()
+        idle()
+
+        // Then the active picker is dismissed and reminders stay off:
+        assertFalse(wakeupDialog.isShowing)
+        assertFalse(preferences.contains("bedtime") || preferences.contains("wakeup"))
+        assertFalse(preferences.getBoolean("daily_reminder", true))
+        val frag = preferencesFragment(prefs.get())
+        assertEquals(false, frag.findPreference<SwitchPreference>("daily_reminder")?.isChecked)
+        assertReminders()
     }
 
     private fun setupDnd(filter: Int, enabled: Boolean = true) {

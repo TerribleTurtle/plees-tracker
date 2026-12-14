@@ -17,15 +17,6 @@ import androidx.appcompat.app.AppCompatDelegate
 class SharedPreferencesChangeListener : SharedPreferences.OnSharedPreferenceChangeListener {
     override fun onSharedPreferenceChanged(sharedPreferences: SharedPreferences, key: String?) {
         when (key) {
-            "daily_reminder" -> {
-                val autoReminder = sharedPreferences.getBoolean("daily_reminder", false)
-                if (autoReminder) {
-                    val preferencesActivity = DataModel.preferencesActivity
-                    if (preferencesActivity != null) {
-                        preferencesActivity.showBedtimeDialog()
-                    }
-                }
-            }
             "enable_dnd" -> {
                 if (sharedPreferences.getBoolean("enable_dnd", false)) {
                     val preferencesActivity = DataModel.preferencesActivity

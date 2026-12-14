@@ -99,6 +99,7 @@ class PreferencesActivity : AppCompatActivity() {
         private set
 
     private var healthPermissionLauncher: ActivityResultLauncher<Set<String>>? = null
+    private var reminderDialog: TimePickerDialog? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -561,6 +562,8 @@ class PreferencesActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        reminderDialog?.dismiss()
+        reminderDialog = null
         super.onDestroy()
         DataModel.preferencesActivity = null
     }
@@ -1013,35 +1016,34 @@ class PreferencesActivity : AppCompatActivity() {
         val currentWakeMinute = DataModel.getWakeupMinute(preferences)
 
         // First, pick bedtime
-        TimePickerDialog(
+        reminderDialog?.dismiss()
+        reminderDialog = TimePickerDialog(
             this,
             { _, bedHour, bedMinute ->
-                // Save bedtime values
-                val editor = preferences.edit()
-                editor.putString("bedtime", "$bedHour:$bedMinute")
-                editor.apply()
                 // Then, pick wakeup time
-                TimePickerDialog(
+                reminderDialog = TimePickerDialog(
                     this,
                     { _, wakeHour, wakeMinute ->
-                        // Save wakeup values
-                        editor.putString("wakeup", "$wakeHour:$wakeMinute")
-                        editor.apply()
-                        Toast.makeText(
-                            this,
-                            getString(R.string.bedtime_toast),
-                            Toast.LENGTH_SHORT
-                        ).show()
+                        preferences.edit {
+                            putString("bedtime", "$bedHour:$bedMinute")
+                            putString("wakeup", "$wakeHour:$wakeMinute")
+                            putBoolean("daily_reminder", true)
+                        }
+                        DataModel.updateReminders(this, preferences, enabled = true)
+                        refreshFragment()
+                        toast(R.string.bedtime_toast)
                     },
                     currentWakeHour,
                     currentWakeMinute,
                     true
-                ).show()
+                )
+                reminderDialog?.show()
             },
             currentBedHour,
             currentBedMinute,
             true
-        ).show()
+        )
+        reminderDialog?.show()
     }
 }
 
